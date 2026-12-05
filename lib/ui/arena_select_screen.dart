@@ -3,11 +3,19 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 
 import '../data/arenas.dart';
+import '../data/modes.dart';
 import 'game_screen.dart';
 import 'widgets.dart';
 
 class ArenaSelectScreen extends StatelessWidget {
-  const ArenaSelectScreen({super.key});
+  const ArenaSelectScreen({
+    super.key,
+    required this.mode,
+    required this.difficulty,
+  });
+
+  final GameMode mode;
+  final Difficulty difficulty;
 
   @override
   Widget build(BuildContext context) {
@@ -37,7 +45,11 @@ class ArenaSelectScreen extends StatelessWidget {
                         Expanded(
                           child: Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 6),
-                            child: _ArenaCard(arena: a),
+                            child: _ArenaCard(
+                              arena: a,
+                              mode: mode,
+                              difficulty: difficulty,
+                            ),
                           ),
                         ),
                     ],
@@ -53,14 +65,27 @@ class ArenaSelectScreen extends StatelessWidget {
 }
 
 class _ArenaCard extends StatelessWidget {
-  const _ArenaCard({required this.arena});
+  const _ArenaCard({
+    required this.arena,
+    required this.mode,
+    required this.difficulty,
+  });
+
   final ArenaDef arena;
+  final GameMode mode;
+  final Difficulty difficulty;
 
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
       onTap: () => Navigator.of(context).push(
-        MaterialPageRoute<void>(builder: (_) => GameScreen(arena: arena)),
+        MaterialPageRoute<void>(
+          builder: (_) => GameScreen(
+            arena: arena,
+            mode: mode,
+            difficulty: difficulty,
+          ),
+        ),
       ),
       child: Container(
         padding: const EdgeInsets.all(8),
@@ -123,7 +148,8 @@ class _ArenaPreview extends CustomPainter {
     for (int y = 0; y < 8; y++) {
       for (int x = 0; x < 14; x++) {
         if ((x + y) % 2 == 1) {
-          canvas.drawRect(Rect.fromLTWH(x * 100 * s, y * 100 * s, 100 * s, 100 * s), tb);
+          canvas.drawRect(
+              Rect.fromLTWH(x * 100 * s, y * 100 * s, 100 * s, 100 * s), tb);
         }
       }
     }

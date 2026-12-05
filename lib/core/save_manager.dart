@@ -95,7 +95,24 @@ class SaveManager extends ChangeNotifier {
       await _save();
     }
   }
-
+  Future<void> recordMatch({
+    required bool win,
+    required int coins,
+    required int xp,
+    required int kills,
+  }) async {
+    if (win) {
+      wins++;
+    } else {
+      losses++;
+    }
+    this.coins += coins;
+    totalXp += xp;
+    totalKills += kills;
+    if (kills > bestKills) bestKills = kills;
+    notifyListeners();
+    await _save();
+  }
   bool isUnlocked(String id) => unlocked.contains(id);
 
   Future<bool> unlock(CharacterDef def) async {
