@@ -8,46 +8,59 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/save_manager.dart';
+import '../data/arenas.dart';
 import '../data/characters.dart';
 import 'character_painter.dart';
 
-/// Training arena: move with the joystick, hold the attack button to fire.
-/// Auto-aims at the nearest target dummy; otherwise fires where you face.
+/// Arena fight: you vs sparring bots that chase and shoot back.
+/// Attack button = fire (auto-aim). Super button = character ability.
 class MemeGame extends FlameGame {
-  MemeGame({required this.save});
+  MemeGame({required this.save, required this.arena});
 
   final SaveManager save;
+  final ArenaDef arena;
 
-  static const double worldW = 1400;
-  static const double worldH = 800;
+  static const double worldW = kWorldW;
+  static const double worldH = kWorldH;
   static const double viewH = 450;
+  static const int enemyCount = 4;
 
   final Random rng = Random();
   final List<Rect> walls = [];
-  final List<DummyComponent> dummies = [];
+  final List<EnemyBot> enemies = [];
   final ValueNotifier<int> kills = ValueNotifier<int>(0);
   final ValueNotifier<int> coinsEarned = ValueNotifier<int>(0);
+  final ValueNotifier<bool> playerDead = ValueNotifier<bool>(false);
 
   late final JoystickComponent joystick;
   late final PlayerComponent player;
   bool attackHeld = false;
 
+  Vector2 get spawnPoint => Vector2(worldW / 2, worldH / 2);
+
   @override
-  Color backgroundColor() => const Color(0xFF14102B);
+  Color backgroundColor() => arena.background;
 
   @override
   Future<void> onLoad() async {
-    walls.addAll(_buildWalls());
-    await world.add(ArenaComponent(walls));
+    walls.addAll(const [
+      Rect.fromLTWH(-40, -40, worldW + 80, 40),
+      Rect.fromLTWH(-40, worldH, worldW + 80, 40),
+      Rect.fromLTWH(-40, 0, 40, worldH),
+      Rect.fromLTWH(worldW, 0, 40, worldH),
+    ]);
+    walls.addAll(arena.obstacles);
+    await world.add(ArenaComponent(arena, walls));
 
     player = PlayerComponent(def: charById(save.selectedId))
-      ..position = Vector2(worldW / 2, worldH / 2);
+      ..position = spawnPoint;
     await world.add(player);
 
-    for (int i = 0; i < 5; i++) {
-      final d = DummyComponent()..position = randomFreeSpot();
-      dummies.add(d);
-      await world.add(d);
+    for (int i = 0; i < enemyCount; i++) {
+      final e = EnemyBot(def: kCharacters[rng.nextInt(kCharacters.length)])
+        ..position = randomFreeSpot(awayFromPlayer: 300);
+      enemies.add(e);
+      await world.add(e);
     }
 
     joystick = JoystickComponent(
@@ -69,7 +82,13 @@ class MemeGame extends FlameGame {
       onReleased: () => attackHeld = false,
       onCancelled: () => attackHeld = false,
     );
-    await camera.viewport.addAll([joystick, attackButton]);
+    final superButton = HudButtonComponent(
+      button: SuperButtonGraphic(),
+      buttonDown: SuperButtonGraphic(pressed: true),
+      margin: const EdgeInsets.only(right: 160, bottom: 44),
+      onPressed: () => player.useSuper(),
+    );
+    await camera.viewport.addAll([joystick, attackButton, superButton]);
 
     camera.viewfinder.anchor = Anchor.center;
     camera.follow(player);
@@ -85,21 +104,6 @@ class MemeGame extends FlameGame {
   void _applyZoom(Vector2 s) {
     if (s.y > 0) camera.viewfinder.zoom = s.y / viewH;
   }
-
-  List<Rect> _buildWalls() => const [
-        // outer border
-        Rect.fromLTWH(-40, -40, worldW + 80, 40),
-        Rect.fromLTWH(-40, worldH, worldW + 80, 40),
-        Rect.fromLTWH(-40, 0, 40, worldH),
-        Rect.fromLTWH(worldW, 0, 40, worldH),
-        // obstacles
-        Rect.fromLTWH(300, 200, 120, 60),
-        Rect.fromLTWH(980, 540, 120, 60),
-        Rect.fromLTWH(620, 100, 160, 50),
-        Rect.fromLTWH(620, 650, 160, 50),
-        Rect.fromLTWH(200, 560, 60, 160),
-        Rect.fromLTWH(1140, 120, 60, 160),
-      ];
 
   /// Pushes a circle (center [p], radius [r]) out of every wall.
   void resolveWalls(Vector2 p, double r) {
@@ -144,27 +148,30 @@ class MemeGame extends FlameGame {
     return false;
   }
 
-  Vector2 randomFreeSpot() {
-    for (int i = 0; i < 60; i++) {
+  Vector2 randomFreeSpot({double awayFromPlayer = 0}) {
+    for (int i = 0; i < 80; i++) {
       final p = Vector2(
         80 + rng.nextDouble() * (worldW - 160),
         80 + rng.nextDouble() * (worldH - 160),
       );
       if (hitsWall(p, 50)) continue;
+      if (awayFromPlayer > 0 && p.distanceTo(player.position) < awayFromPlayer) {
+        continue;
+      }
       return p;
     }
-    return Vector2(worldW / 2 + 300, worldH / 2);
+    return Vector2(100, 100);
   }
 
-  DummyComponent? nearestDummy(Vector2 from, double maxDist) {
-    DummyComponent? best;
+  EnemyBot? nearestEnemy(Vector2 from, double maxDist) {
+    EnemyBot? best;
     double bestD = maxDist;
-    for (final d in dummies) {
-      if (!d.alive) continue;
-      final dist = from.distanceTo(d.position);
+    for (final e in enemies) {
+      if (!e.alive) continue;
+      final dist = from.distanceTo(e.position);
       if (dist < bestD) {
         bestD = dist;
-        best = d;
+        best = e;
       }
     }
     return best;
@@ -174,11 +181,16 @@ class MemeGame extends FlameGame {
     if (save.vibration) HapticFeedback.lightImpact();
   }
 
-  void onDummyKilled(Vector2 at) {
+  void hapticHeavy() {
+    if (save.vibration) HapticFeedback.heavyImpact();
+  }
+
+  void onEnemyKilled(Vector2 at) {
     kills.value++;
     coinsEarned.value += 5;
     save.addRewards(coins: 5, xp: 10, kills: 1);
     save.recordBestKills(kills.value);
+    player.addCharge(0.15);
     world.add(BurstEffect(at, const Color(0xFFFFD23F), 60));
     if (save.vibration) HapticFeedback.mediumImpact();
   }
@@ -187,30 +199,72 @@ class MemeGame extends FlameGame {
 // ---------------------------------------------------------------------------
 
 class ArenaComponent extends PositionComponent {
-  ArenaComponent(this.walls)
+  ArenaComponent(this.arena, this.walls)
       : super(
-          size: Vector2(MemeGame.worldW, MemeGame.worldH),
+          size: Vector2(kWorldW, kWorldH),
           priority: -100,
-        );
+        ) {
+    final r = Random(arena.id.hashCode);
+    for (int i = 0; i < 70; i++) {
+      _decor.add(Offset(r.nextDouble() * kWorldW, r.nextDouble() * kWorldH));
+      _decorSize.add(r.nextDouble());
+    }
+  }
 
+  final ArenaDef arena;
   final List<Rect> walls;
+  final List<Offset> _decor = <Offset>[];
+  final List<double> _decorSize = <double>[];
 
   @override
   void render(Canvas canvas) {
     const tile = 100.0;
-    final a = Paint()..color = const Color(0xFF4FA85A);
-    final b = Paint()..color = const Color(0xFF47A053);
-    for (int y = 0; y < MemeGame.worldH / tile; y++) {
-      for (int x = 0; x < MemeGame.worldW / tile; x++) {
-        canvas.drawRect(
-            Rect.fromLTWH(x * tile, y * tile, tile, tile), (x + y) % 2 == 0 ? a : b);
+    final a = Paint()..color = arena.floorA;
+    final b = Paint()..color = arena.floorB;
+    for (int y = 0; y < kWorldH / tile; y++) {
+      for (int x = 0; x < kWorldW / tile; x++) {
+        canvas.drawRect(Rect.fromLTWH(x * tile, y * tile, tile, tile),
+            (x + y) % 2 == 0 ? a : b);
       }
     }
+
+    // decoration
+    const confetti = [
+      Color(0xFFFFD23F),
+      Color(0xFF3DDC84),
+      Color(0xFF3A86FF),
+      Color(0xFFFF9F1C),
+    ];
+    const flowers = [
+      Color(0xFFFF8FA3),
+      Color(0xFFFFE066),
+      Color(0xFFFFFFFF),
+    ];
+    for (int i = 0; i < _decor.length; i++) {
+      final o = _decor[i];
+      final s = _decorSize[i];
+      if (arena.id == 'park') {
+        canvas.drawCircle(o, 3 + s * 3, Paint()..color = flowers[i % 3]);
+      } else if (arena.id == 'factory') {
+        canvas.drawOval(
+          Rect.fromCenter(center: o, width: 30 + s * 40, height: 14 + s * 16),
+          Paint()..color = const Color(0x4400FF66),
+        );
+      } else {
+        canvas.save();
+        canvas.translate(o.dx, o.dy);
+        canvas.rotate(s * pi);
+        canvas.drawRect(const Rect.fromLTWH(-5, -2, 10, 4),
+            Paint()..color = confetti[i % 4]);
+        canvas.restore();
+      }
+    }
+
     final shadow = Paint()..color = const Color(0x33000000);
-    final top = Paint()..color = const Color(0xFFB07A4B);
-    final side = Paint()..color = const Color(0xFF7A4E2D);
+    final top = Paint()..color = arena.wallTop;
+    final side = Paint()..color = arena.wallSide;
     final edge = Paint()
-      ..color = const Color(0xFF3B2414)
+      ..color = arena.wallEdge
       ..style = PaintingStyle.stroke
       ..strokeWidth = 3;
     for (final w in walls) {
@@ -230,39 +284,156 @@ class PlayerComponent extends PositionComponent with HasGameReference<MemeGame> 
       : super(size: Vector2.all(64), anchor: Anchor.center);
 
   static const double radius = 20;
+  static const double respawnTime = 3;
 
   final CharacterDef def;
+  late final double maxHp = def.hp.toDouble();
   late double hp = def.hp.toDouble();
   Vector2 facing = Vector2(1, 0);
   double cooldown = 0;
   double attackFlash = 0;
+  double hitFlash = 0;
   double t = 0;
   bool moving = false;
+
+  bool dead = false;
+  double deathTimer = 0;
+  double invuln = 0;
+
+  double superCharge = 0;
+  double ironTimer = 0;
+  double ghostTimer = 0;
+  double dashTimer = 0;
+  double trailTimer = 0;
+  Vector2 dashDir = Vector2(1, 0);
+  int chaosLeft = 0;
+  double chaosTick = 0;
+
+  void addCharge(double v) {
+    superCharge = min(1.0, superCharge + v);
+  }
+
+  void takeDamage(double dmg) {
+    if (dead || invuln > 0 || dashTimer > 0) return;
+    final d = dmg * (ironTimer > 0 ? 0.4 : 1.0);
+    hp -= d;
+    hitFlash = 1;
+    game.haptic();
+    if (hp <= 0) _die();
+  }
+
+  void _die() {
+    hp = 0;
+    dead = true;
+    deathTimer = respawnTime;
+    ironTimer = 0;
+    ghostTimer = 0;
+    dashTimer = 0;
+    chaosLeft = 0;
+    game.playerDead.value = true;
+    game.world.add(BurstEffect(position, const Color(0xFFFF3B30), 70));
+    game.hapticHeavy();
+  }
+
+  void _respawn() {
+    dead = false;
+    hp = maxHp;
+    invuln = 2;
+    position = game.spawnPoint;
+    game.playerDead.value = false;
+  }
+
+  void useSuper() {
+    if (dead || superCharge < 1) return;
+    superCharge = 0;
+    switch (def.id) {
+      case 'chad':
+        ironTimer = 5;
+        game.world.add(BurstEffect(position, const Color(0xFFFFD23F), 90));
+        break;
+      case 'clown':
+        chaosLeft = 12;
+        chaosTick = 0;
+        break;
+      case 'frog':
+        game.world.add(SlimeWave(position));
+        break;
+      case 'skull':
+        ghostTimer = 4.5;
+        game.world.add(BurstEffect(position, const Color(0xFFE8E8F0), 70));
+        break;
+      case 'cat':
+        dashTimer = 0.45;
+        dashDir = facing.clone();
+        break;
+    }
+    game.hapticHeavy();
+  }
+
+  void _chaos(double dt) {
+    if (chaosLeft <= 0) return;
+    chaosTick -= dt;
+    if (chaosTick > 0) return;
+    chaosTick = 0.15;
+    chaosLeft--;
+    final ang = game.rng.nextDouble() * 2 * pi;
+    final dist = 60 + game.rng.nextDouble() * 240;
+    final target = Vector2(
+      (position.x + cos(ang) * dist).clamp(30.0, MemeGame.worldW - 30).toDouble(),
+      (position.y + sin(ang) * dist).clamp(30.0, MemeGame.worldH - 30).toDouble(),
+    );
+    game.world.add(ChaosBomb(target));
+  }
 
   @override
   void update(double dt) {
     super.update(dt);
     t += dt;
+    hitFlash = max(0, hitFlash - dt * 4);
+    invuln = max(0, invuln - dt);
+
+    if (dead) {
+      deathTimer -= dt;
+      if (deathTimer <= 0) _respawn();
+      return;
+    }
+
     cooldown = max(0, cooldown - dt);
     attackFlash = max(0, attackFlash - dt * 5);
+    ironTimer = max(0, ironTimer - dt);
+    ghostTimer = max(0, ghostTimer - dt);
+    _chaos(dt);
 
-    final delta = game.joystick.relativeDelta;
-    moving = delta.length2 > 0.0004;
-    if (moving) {
-      position.add(delta * (def.speed * dt));
-      facing = delta.normalized();
+    if (dashTimer > 0) {
+      dashTimer -= dt;
+      position.add(dashDir * (def.speed * 3.4 * dt));
       game.resolveWalls(position, radius);
+      trailTimer -= dt;
+      if (trailTimer <= 0) {
+        trailTimer = 0.05;
+        game.world.add(BurstEffect(position, def.projectileColor, 18));
+      }
+      moving = true;
+    } else {
+      final delta = game.joystick.relativeDelta;
+      moving = delta.length2 > 0.0004;
+      if (moving) {
+        final sp = def.speed * (ghostTimer > 0 ? 1.2 : 1.0);
+        position.add(delta * (sp * dt));
+        facing = delta.normalized();
+        game.resolveWalls(position, radius);
+      }
     }
     priority = position.y.round();
 
-    if (game.attackHeld && cooldown <= 0) _attack();
+    if (dashTimer <= 0 && game.attackHeld && cooldown <= 0) _attack();
   }
 
   void _attack() {
     cooldown = def.attackCooldown;
     attackFlash = 1;
     Vector2 dir = facing.clone();
-    final target = game.nearestDummy(position, def.range * 1.1);
+    final target = game.nearestEnemy(position, def.range * 1.1);
     if (target != null) {
       dir = (target.position - position).normalized();
       facing = dir.clone();
@@ -283,36 +454,85 @@ class PlayerComponent extends PositionComponent with HasGameReference<MemeGame> 
 
   @override
   void render(Canvas canvas) {
+    final c = Offset(size.x / 2, size.y / 2);
+    if (dead) {
+      final p = ((respawnTime - deathTimer) / 0.6).clamp(0.0, 1.0).toDouble();
+      if (p >= 1) return;
+      canvas.save();
+      canvas.translate(c.dx, c.dy);
+      canvas.rotate(p * pi * 2);
+      canvas.scale(1 - p);
+      paintCharacter(canvas, def, 28, time: t);
+      canvas.restore();
+      return;
+    }
+    if (invuln > 0 && ((t * 10).floor() % 2 == 0)) {
+      drawHpBar(canvas, Offset(size.x / 2, -4), 52, hp / maxHp);
+      return;
+    }
+    if (ironTimer > 0) {
+      final pulse = 1 + sin(t * 10) * 0.06;
+      canvas.drawCircle(c, 38 * pulse, Paint()..color = const Color(0x44FFD23F));
+      canvas.drawCircle(
+        c,
+        38 * pulse,
+        Paint()
+          ..color = const Color(0xFFFFD23F)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 3,
+      );
+    }
+    final ghost = ghostTimer > 0;
+    if (ghost) {
+      canvas.saveLayer(
+        Rect.fromLTWH(-30, -30, size.x + 60, size.y + 60),
+        Paint()..color = const Color(0x70FFFFFF),
+      );
+    }
     canvas.save();
-    canvas.translate(size.x / 2, size.y / 2);
+    canvas.translate(c.dx, c.dy);
     paintCharacter(canvas, def, 28,
         time: t, moving: moving, flipX: facing.x < 0, attack: attackFlash);
     canvas.restore();
-    drawHpBar(canvas, Offset(size.x / 2, -4), 52, hp / def.hp);
+    if (ghost) canvas.restore();
+    if (hitFlash > 0) {
+      canvas.drawCircle(c, 24,
+          Paint()..color = Color.fromARGB((hitFlash * 140).round(), 255, 40, 40));
+    }
+    drawHpBar(canvas, Offset(size.x / 2, -4), 52, hp / maxHp);
   }
 }
 
 // ---------------------------------------------------------------------------
 
-class DummyComponent extends PositionComponent with HasGameReference<MemeGame> {
-  DummyComponent() : super(size: Vector2.all(64), anchor: Anchor.center);
+class EnemyBot extends PositionComponent with HasGameReference<MemeGame> {
+  EnemyBot({required this.def})
+      : super(size: Vector2.all(64), anchor: Anchor.center);
 
   static const double maxHp = 3000;
+  final CharacterDef def;
   final double radius = 24;
   double hp = maxHp;
   bool alive = true;
   double respawn = 0;
   double flash = 0;
   double t = 0;
+  double slowTimer = 0;
+  late double fireTimer = 1.0 + game.rng.nextDouble() * 1.5;
+  double strafeTimer = 0;
+  double strafeSign = 1;
+  bool moving = false;
+  bool faceLeft = false;
 
   void takeDamage(int dmg) {
     if (!alive) return;
     hp -= dmg;
     flash = 1;
+    game.player.addCharge(dmg / 4000.0);
     if (hp <= 0) {
       alive = false;
       respawn = 3;
-      game.onDummyKilled(position);
+      game.onEnemyKilled(position);
     }
   }
 
@@ -321,14 +541,60 @@ class DummyComponent extends PositionComponent with HasGameReference<MemeGame> {
     super.update(dt);
     t += dt;
     flash = max(0, flash - dt * 6);
+    slowTimer = max(0, slowTimer - dt);
     priority = position.y.round();
+
     if (!alive) {
       respawn -= dt;
       if (respawn <= 0) {
-        position = game.randomFreeSpot();
+        position = game.randomFreeSpot(awayFromPlayer: 300);
         hp = maxHp;
         alive = true;
+        fireTimer = 1.5;
       }
+      return;
+    }
+
+    final p = game.player;
+    moving = false;
+    if (p.dead) return;
+
+    final slow = slowTimer > 0 ? 0.5 : 1.0;
+    final to = p.position - position;
+    final dist = to.length;
+    if (dist < 0.01) return;
+    final dir = to.normalized();
+    faceLeft = dir.x < 0;
+
+    strafeTimer -= dt;
+    if (strafeTimer <= 0) {
+      strafeTimer = 1.5 + game.rng.nextDouble() * 1.5;
+      strafeSign = game.rng.nextBool() ? 1 : -1;
+    }
+
+    final move = Vector2.zero();
+    const speed = 75.0;
+    if (dist > 260) {
+      move.add(dir * speed);
+    } else if (dist < 150) {
+      move.add(dir * (-speed * 0.8));
+    } else {
+      move.add(Vector2(-dir.y, dir.x) * (speed * 0.6 * strafeSign));
+    }
+    moving = true;
+    position.add(move * (slow * dt));
+    game.resolveWalls(position, radius);
+
+    fireTimer -= dt * slow;
+    final canSee = p.ghostTimer <= 0 && dist < 420;
+    if (fireTimer <= 0 && canSee) {
+      fireTimer = 2.2 + game.rng.nextDouble() * 0.8;
+      final ang = atan2(to.y, to.x) + (game.rng.nextDouble() - 0.5) * 0.25;
+      game.world.add(EnemyProjectile(
+        origin: position + dir * radius,
+        angle: ang,
+        color: def.projectileColor,
+      ));
     }
   }
 
@@ -336,29 +602,30 @@ class DummyComponent extends PositionComponent with HasGameReference<MemeGame> {
   void render(Canvas canvas) {
     if (!alive) return;
     final c = Offset(size.x / 2, size.y / 2);
-    final wob = sin(t * 3) * 1.5;
     canvas.drawOval(
-      Rect.fromCenter(center: c.translate(0, 26), width: 46, height: 12),
-      Paint()..color = const Color(0x44000000),
-    );
-    canvas.drawRect(Rect.fromCenter(center: c.translate(0, 18), width: 8, height: 24),
-        Paint()..color = const Color(0xFF6B4423));
-    final body = c.translate(wob, -4);
-    canvas.drawCircle(body, radius, Paint()..color = const Color(0xFFE9D8A6));
-    canvas.drawCircle(body, radius * 0.75, Paint()..color = const Color(0xFFE63946));
-    canvas.drawCircle(body, radius * 0.5, Paint()..color = const Color(0xFFFFFFFF));
-    canvas.drawCircle(body, radius * 0.25, Paint()..color = const Color(0xFFE63946));
-    canvas.drawCircle(
-      body,
-      radius,
+      Rect.fromCenter(center: c.translate(0, 27), width: 50, height: 16),
       Paint()
-        ..color = const Color(0xFF3B2414)
+        ..color = const Color(0xFFFF3B30)
         ..style = PaintingStyle.stroke
         ..strokeWidth = 3,
     );
+    canvas.save();
+    canvas.translate(c.dx, c.dy);
+    paintCharacter(canvas, def, 26, time: t, moving: moving, flipX: faceLeft);
+    canvas.restore();
     if (flash > 0) {
-      canvas.drawCircle(body, radius,
-          Paint()..color = Colors.white.withAlpha((flash * 200).round()));
+      canvas.drawCircle(c, 24,
+          Paint()..color = Colors.white.withAlpha((flash * 160).round()));
+    }
+    if (slowTimer > 0) {
+      canvas.drawCircle(
+        c,
+        32,
+        Paint()
+          ..color = const Color(0xAA9BE564)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 4,
+      );
     }
     drawHpBar(canvas, Offset(size.x / 2, -2), 48, hp / maxHp);
   }
@@ -383,12 +650,10 @@ class ProjectileComponent extends PositionComponent
   final CharacterDef def;
   final Vector2 vel;
   double traveled = 0;
-  double t = 0;
 
   @override
   void update(double dt) {
     super.update(dt);
-    t += dt;
     final step = vel * dt;
     position.add(step);
     traveled += step.length;
@@ -397,10 +662,10 @@ class ProjectileComponent extends PositionComponent
       _explode(null);
       return;
     }
-    for (final d in game.dummies) {
-      if (d.alive &&
-          position.distanceTo(d.position) < d.radius + def.projectileRadius) {
-        _explode(d);
+    for (final e in game.enemies) {
+      if (e.alive &&
+          position.distanceTo(e.position) < e.radius + def.projectileRadius) {
+        _explode(e);
         return;
       }
     }
@@ -414,11 +679,11 @@ class ProjectileComponent extends PositionComponent
     }
   }
 
-  void _explode(DummyComponent? hit) {
+  void _explode(EnemyBot? hit) {
     if (def.splash > 0) {
-      for (final d in game.dummies) {
-        if (d.alive && position.distanceTo(d.position) <= def.splash + d.radius) {
-          d.takeDamage(def.damage);
+      for (final e in game.enemies) {
+        if (e.alive && position.distanceTo(e.position) <= def.splash + e.radius) {
+          e.takeDamage(def.damage);
         }
       }
     } else if (hit != null) {
@@ -433,7 +698,6 @@ class ProjectileComponent extends PositionComponent
   void render(Canvas canvas) {
     final c = Offset(size.x / 2, size.y / 2);
     final r = def.projectileRadius;
-    // trail
     final back = Offset(-vel.x, -vel.y) / vel.length * r * 2.2;
     canvas.drawLine(
       c,
@@ -466,6 +730,148 @@ class ProjectileComponent extends PositionComponent
 
 // ---------------------------------------------------------------------------
 
+class EnemyProjectile extends PositionComponent
+    with HasGameReference<MemeGame> {
+  EnemyProjectile({
+    required Vector2 origin,
+    required double angle,
+    required this.color,
+  })  : vel = Vector2(cos(angle), sin(angle)) * 300,
+        super(
+          position: origin.clone(),
+          size: Vector2.all(14),
+          anchor: Anchor.center,
+          priority: 1900,
+        );
+
+  static const double r = 7;
+  static const double damage = 250;
+  final Color color;
+  final Vector2 vel;
+  double traveled = 0;
+
+  @override
+  void update(double dt) {
+    super.update(dt);
+    final step = vel * dt;
+    position.add(step);
+    traveled += step.length;
+
+    if (game.hitsWall(position, r) || traveled > 520) {
+      game.world.add(BurstEffect(position, color, 14));
+      removeFromParent();
+      return;
+    }
+    final p = game.player;
+    if (!p.dead && position.distanceTo(p.position) < PlayerComponent.radius + r) {
+      p.takeDamage(damage);
+      game.world.add(BurstEffect(position, const Color(0xFFFF3B30), 24));
+      removeFromParent();
+    }
+  }
+
+  @override
+  void render(Canvas canvas) {
+    final c = Offset(size.x / 2, size.y / 2);
+    canvas.drawCircle(c, r, Paint()..color = const Color(0xFFFF3B30));
+    canvas.drawCircle(c, r * 0.55, Paint()..color = color);
+    canvas.drawCircle(
+      c,
+      r,
+      Paint()
+        ..color = const Color(0xFF1A1033)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2,
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+
+class SlimeWave extends PositionComponent with HasGameReference<MemeGame> {
+  SlimeWave(Vector2 pos) : super(position: pos.clone(), priority: 1500);
+
+  static const double dur = 0.7;
+  static const double maxR = 230;
+  double life = 0;
+  final Set<EnemyBot> hit = <EnemyBot>{};
+
+  @override
+  void update(double dt) {
+    super.update(dt);
+    life += dt;
+    final r = maxR * (life / dur).clamp(0.0, 1.0);
+    for (final e in game.enemies) {
+      if (e.alive && !hit.contains(e) && position.distanceTo(e.position) <= r + e.radius) {
+        hit.add(e);
+        e.slowTimer = 4;
+        e.takeDamage(300);
+      }
+    }
+    if (life >= dur) removeFromParent();
+  }
+
+  @override
+  void render(Canvas canvas) {
+    final p = (life / dur).clamp(0.0, 1.0).toDouble();
+    final r = maxR * Curves.easeOut.transform(p);
+    canvas.drawCircle(Offset.zero, r,
+        Paint()..color = Color.fromARGB(((1 - p) * 80).round(), 155, 229, 100));
+    canvas.drawCircle(
+      Offset.zero,
+      r,
+      Paint()
+        ..color = Color.fromARGB(((1 - p) * 255).round(), 155, 229, 100)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 6,
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+
+class ChaosBomb extends PositionComponent with HasGameReference<MemeGame> {
+  ChaosBomb(Vector2 pos) : super(position: pos.clone(), priority: 1400);
+
+  static const double fuse = 0.8;
+  static const double blast = 85;
+  double life = 0;
+
+  @override
+  void update(double dt) {
+    super.update(dt);
+    life += dt;
+    if (life >= fuse) {
+      for (final e in game.enemies) {
+        if (e.alive && position.distanceTo(e.position) <= blast + e.radius) {
+          e.takeDamage(700);
+        }
+      }
+      game.world.add(BurstEffect(position, const Color(0xFFFF4D8D), blast));
+      removeFromParent();
+    }
+  }
+
+  @override
+  void render(Canvas canvas) {
+    final p = (life / fuse).clamp(0.0, 1.0).toDouble();
+    canvas.drawCircle(Offset.zero, blast,
+        Paint()..color = Color.fromARGB((40 + p * 60).round(), 255, 60, 100));
+    canvas.drawCircle(
+      Offset.zero,
+      blast * p,
+      Paint()
+        ..color = const Color(0xFFFF4D8D)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3,
+    );
+    canvas.drawCircle(Offset.zero, 8, Paint()..color = const Color(0xFF222222));
+    canvas.drawCircle(const Offset(5, -8), 3, Paint()..color = const Color(0xFFFFD23F));
+  }
+}
+
+// ---------------------------------------------------------------------------
+
 class BurstEffect extends PositionComponent {
   BurstEffect(Vector2 pos, this.color, this.maxR)
       : super(position: pos.clone(), priority: 3000);
@@ -487,8 +893,8 @@ class BurstEffect extends PositionComponent {
     final p = (life / dur).clamp(0.0, 1.0).toDouble();
     final r = maxR * Curves.easeOut.transform(p);
     final a = 1 - p;
-    canvas.drawCircle(Offset.zero, r,
-        Paint()..color = color.withAlpha((a * 90).round()));
+    canvas.drawCircle(
+        Offset.zero, r, Paint()..color = color.withAlpha((a * 90).round()));
     canvas.drawCircle(
       Offset.zero,
       r,
@@ -522,8 +928,7 @@ class RoundButton extends PositionComponent {
   void render(Canvas canvas) {
     final c = Offset(size.x / 2, size.y / 2);
     final r = size.x / 2 - 4;
-    canvas.drawCircle(c.translate(0, 5), r,
-        Paint()..color = const Color(0xFF1A1033));
+    canvas.drawCircle(c.translate(0, 5), r, Paint()..color = const Color(0xFF1A1033));
     canvas.drawCircle(c.translate(0, pressed ? 3 : 0), r, Paint()..color = color);
     final cc = c.translate(0, pressed ? 3 : 0);
     canvas.drawCircle(
@@ -544,5 +949,72 @@ class RoundButton extends PositionComponent {
     canvas.drawLine(cc.translate(12, 0), cc.translate(32, 0), p);
     canvas.drawLine(cc.translate(0, -32), cc.translate(0, -12), p);
     canvas.drawLine(cc.translate(0, 12), cc.translate(0, 32), p);
+  }
+}
+
+/// Super button: fills up as you deal damage; glows when ready.
+class SuperButtonGraphic extends PositionComponent
+    with HasGameReference<MemeGame> {
+  SuperButtonGraphic({this.pressed = false}) : super(size: Vector2.all(76));
+
+  final bool pressed;
+  double t = 0;
+
+  @override
+  void update(double dt) {
+    super.update(dt);
+    t += dt;
+  }
+
+  @override
+  void render(Canvas canvas) {
+    final charge = game.player.superCharge;
+    final ready = charge >= 1;
+    final c = Offset(size.x / 2, size.y / 2 + (pressed ? 3 : 0));
+    final r = size.x / 2 - 5;
+    final pulse = ready ? 1 + sin(t * 8) * 0.05 : 1.0;
+
+    canvas.drawCircle(c.translate(0, 4), r * pulse, Paint()..color = const Color(0xFF1A1033));
+    canvas.drawCircle(
+      c,
+      r * pulse,
+      Paint()..color = ready ? const Color(0xFFFFB703) : const Color(0xFF4A3B7A),
+    );
+    canvas.drawArc(
+      Rect.fromCircle(center: c, radius: r - 3),
+      -pi / 2,
+      2 * pi * charge,
+      false,
+      Paint()
+        ..color = const Color(0xFFFFD23F)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 6
+        ..strokeCap = StrokeCap.round,
+    );
+    canvas.drawCircle(
+      c,
+      r * pulse,
+      Paint()
+        ..color = const Color(0xFF1A1033)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3,
+    );
+
+    final star = Path();
+    for (int i = 0; i < 10; i++) {
+      final rad = i.isEven ? 20.0 : 9.0;
+      final ang = -pi / 2 + i * pi / 5;
+      final pt = Offset(c.dx + cos(ang) * rad, c.dy + sin(ang) * rad);
+      if (i == 0) {
+        star.moveTo(pt.dx, pt.dy);
+      } else {
+        star.lineTo(pt.dx, pt.dy);
+      }
+    }
+    star.close();
+    canvas.drawPath(
+      star,
+      Paint()..color = ready ? Colors.white : const Color(0x88FFFFFF),
+    );
   }
 }

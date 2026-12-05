@@ -1,28 +1,53 @@
-name: Build APK
+name: Build Flutter APK
 
 on:
-  push:
   workflow_dispatch:
+    inputs:
+      flutter_version:
+        description: 'Flutter version'
+        required: true
+        default: '3.47.2'
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-java@v5
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Gradle Cache
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: 17
-      - uses: subosito/flutter-action@v2
+          java-version: '17'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
         with:
-          flutter-version: 3.47.2
+          flutter-version: ${{ github.event.inputs.flutter_version }}
+          cache: true
           channel: stable
-      - run: flutter pub get
-      - run: |
-          flutter create --platforms=android --org com.memebrawl --project-name meme_brawl /tmp/gen
-          cp -r /tmp/gen/android ./android
-      - run: flutter build apk --release
-      - uses: actions/upload-artifact@v4
+
+      - name: Get dependencies
+        run: flutter pub get
+
+      - name: Build APK
+        run: flutter build apk --release
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
         with:
-          name: meme-brawl-apk
+          name: app-release
           path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          retention-days: 7

@@ -6,7 +6,7 @@ import '../core/save_manager.dart';
 import '../data/characters.dart';
 import '../game/character_painter.dart';
 import 'characters_screen.dart';
-import 'game_screen.dart';
+import 'arena_select_screen.dart';
 import 'settings_screen.dart';
 import 'widgets.dart';
 

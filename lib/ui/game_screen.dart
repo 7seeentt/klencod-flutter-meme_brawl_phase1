@@ -2,18 +2,22 @@ import 'package:flame/game.dart';
 import 'package:flutter/material.dart';
 
 import '../core/save_manager.dart';
+import '../data/arenas.dart';
 import '../game/meme_game.dart';
 import 'widgets.dart';
 
 class GameScreen extends StatefulWidget {
-  const GameScreen({super.key});
+  const GameScreen({super.key, required this.arena});
+
+  final ArenaDef arena;
 
   @override
   State<GameScreen> createState() => _GameScreenState();
 }
 
 class _GameScreenState extends State<GameScreen> {
-  late final MemeGame _game = MemeGame(save: SaveManager.instance);
+  late final MemeGame _game =
+      MemeGame(save: SaveManager.instance, arena: widget.arena);
 
   @override
   Widget build(BuildContext context) {
@@ -32,6 +36,8 @@ class _GameScreenState extends State<GameScreen> {
                     icon: Icons.close_rounded,
                     onTap: () => Navigator.of(context).pop(),
                   ),
+                  const SizedBox(width: 10),
+                  OutlinedText(widget.arena.name.toUpperCase(), size: 16),
                   const Spacer(),
                   Container(
                     padding:
@@ -65,6 +71,17 @@ class _GameScreenState extends State<GameScreen> {
                   ),
                 ],
               ),
+            ),
+          ),
+          Center(
+            child: ValueListenableBuilder<bool>(
+              valueListenable: _game.playerDead,
+              builder: (_, dead, __) => dead
+                  ? const IgnorePointer(
+                      child: OutlinedText('KNOCKED OUT! RESPAWNING...',
+                          size: 26, fill: Color(0xFFFF4D4D)),
+                    )
+                  : const SizedBox.shrink(),
             ),
           ),
         ],

@@ -161,7 +161,7 @@ class _CharactersScreenState extends State<CharactersScreen> {
                                           _InfoLine(
                                               title: 'SUPER',
                                               text:
-                                                  '${def.superDesc} (arrives in the next update)'),
+                                                 def.superDesc),
                                           const SizedBox(height: 10),
                                           _action(def, save, unlocked,
                                               isSelected),
