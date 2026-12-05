@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../core/save_manager.dart';
+import '../core/sound_engine.dart';
 import 'widgets.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -38,7 +39,8 @@ class SettingsScreen extends StatelessWidget {
                             child: _panel(
                               children: [
                                 _slider('MUSIC', save.musicVolume, save.setMusic),
-                                _slider('SOUND FX', save.sfxVolume, save.setSfx),
+                                _slider('SOUND FX', save.sfxVolume, save.setSfx,
+                                    onEnd: () => SoundEngine.instance.click()),
                                 SwitchListTile(
                                   contentPadding: EdgeInsets.zero,
                                   title: const Text('VIBRATION',
@@ -46,11 +48,6 @@ class SettingsScreen extends StatelessWidget {
                                           fontWeight: FontWeight.w900)),
                                   value: save.vibration,
                                   onChanged: save.setVibration,
-                                ),
-                                const Text(
-                                  'Volume levels are saved now and applied when audio arrives.',
-                                  style: TextStyle(
-                                      fontSize: 11, color: Colors.white70),
                                 ),
                               ],
                             ),
@@ -64,8 +61,8 @@ class SettingsScreen extends StatelessWidget {
                                 _stat('Level', '${save.level}'),
                                 _stat('Total XP', '${save.totalXp}'),
                                 _stat('Coins', '${save.coins}'),
-                                _stat('Best training kills', '${save.bestKills}'),
-                                _stat('Total kills', '${save.totalKills}'),
+                                _stat('Best KOs in a match', '${save.bestKills}'),
+                                _stat('Total KOs', '${save.totalKills}'),
                                 _stat('Wins / Losses',
                                     '${save.wins} / ${save.losses}'),
                                 const Spacer(),
@@ -100,11 +97,17 @@ class SettingsScreen extends StatelessWidget {
         borderRadius: BorderRadius.circular(18),
         border: Border.all(color: kInk, width: 3),
       ),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
+      child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start, children: children),
     );
   }
 
-  Widget _slider(String label, double value, Future<void> Function(double) onChanged) {
+  Widget _slider(
+    String label,
+    double value,
+    Future<void> Function(double) onChanged, {
+    VoidCallback? onEnd,
+  }) {
     return Row(
       children: [
         SizedBox(
@@ -116,6 +119,7 @@ class SettingsScreen extends StatelessWidget {
           child: Slider(
             value: value,
             onChanged: (v) => onChanged(v),
+            onChangeEnd: onEnd == null ? null : (_) => onEnd(),
             activeColor: const Color(0xFFFFD23F),
           ),
         ),
@@ -147,7 +151,7 @@ class SettingsScreen extends StatelessWidget {
       builder: (ctx) => AlertDialog(
         title: const Text('Reset progress?'),
         content: const Text(
-            'Coins, XP, unlocked characters and stats will be erased. This cannot be undone.'),
+            'Coins, XP, unlocked characters, skins and stats will be erased. This cannot be undone.'),
         actions: [
           TextButton(
               onPressed: () => Navigator.of(ctx).pop(false),

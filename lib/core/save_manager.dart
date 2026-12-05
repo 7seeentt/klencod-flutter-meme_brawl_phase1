@@ -1,10 +1,10 @@
-
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/characters.dart';
+import '../data/skins.dart';
 
-/// Persistent player data (coins, XP, unlocks, stats, settings).
+/// Persistent player data (coins, XP, unlocks, skins, stats, settings).
 class SaveManager extends ChangeNotifier {
   SaveManager._();
   static final SaveManager instance = SaveManager._();
@@ -21,6 +21,9 @@ class SaveManager extends ChangeNotifier {
   int totalKills = 0;
   Set<String> unlocked = {'chad'};
   String selectedId = 'chad';
+  Set<String> ownedSkins = {'classic'};
+  String selectedSkin = 'classic';
+  List<double>? skinMatrix;
   double musicVolume = 0.7;
   double sfxVolume = 0.8;
   bool vibration = true;
@@ -38,6 +41,11 @@ class SaveManager extends ChangeNotifier {
     unlocked.add('chad');
     selectedId = p.getString('selected') ?? 'chad';
     if (!unlocked.contains(selectedId)) selectedId = 'chad';
+    ownedSkins = (p.getStringList('skins') ?? <String>['classic']).toSet();
+    ownedSkins.add('classic');
+    selectedSkin = p.getString('skin') ?? 'classic';
+    if (!ownedSkins.contains(selectedSkin)) selectedSkin = 'classic';
+    skinMatrix = skinById(selectedSkin).matrix;
     musicVolume = p.getDouble('music') ?? 0.7;
     sfxVolume = p.getDouble('sfx') ?? 0.8;
     vibration = p.getBool('vibration') ?? true;
@@ -55,6 +63,8 @@ class SaveManager extends ChangeNotifier {
     await p.setInt('totalKills', totalKills);
     await p.setStringList('unlocked', unlocked.toList());
     await p.setString('selected', selectedId);
+    await p.setStringList('skins', ownedSkins.toList());
+    await p.setString('skin', selectedSkin);
     await p.setDouble('music', musicVolume);
     await p.setDouble('sfx', sfxVolume);
     await p.setBool('vibration', vibration);
@@ -95,6 +105,7 @@ class SaveManager extends ChangeNotifier {
       await _save();
     }
   }
+
   Future<void> recordMatch({
     required bool win,
     required int coins,
@@ -113,6 +124,7 @@ class SaveManager extends ChangeNotifier {
     notifyListeners();
     await _save();
   }
+
   bool isUnlocked(String id) => unlocked.contains(id);
 
   Future<bool> unlock(CharacterDef def) async {
@@ -128,6 +140,27 @@ class SaveManager extends ChangeNotifier {
   Future<void> select(String id) async {
     if (!isUnlocked(id)) return;
     selectedId = id;
+    notifyListeners();
+    await _save();
+  }
+
+  // ---- skins ------------------------------------------------------------
+  bool ownsSkin(String id) => ownedSkins.contains(id);
+
+  Future<bool> buySkin(SkinDef s) async {
+    if (ownsSkin(s.id)) return true;
+    if (coins < s.price) return false;
+    coins -= s.price;
+    ownedSkins.add(s.id);
+    notifyListeners();
+    await _save();
+    return true;
+  }
+
+  Future<void> equipSkin(String id) async {
+    if (!ownsSkin(id)) return;
+    selectedSkin = id;
+    skinMatrix = skinById(id).matrix;
     notifyListeners();
     await _save();
   }
@@ -160,6 +193,9 @@ class SaveManager extends ChangeNotifier {
     totalKills = 0;
     unlocked = {'chad'};
     selectedId = 'chad';
+    ownedSkins = {'classic'};
+    selectedSkin = 'classic';
+    skinMatrix = null;
     notifyListeners();
     await _save();
   }

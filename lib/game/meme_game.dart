@@ -8,12 +8,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/save_manager.dart';
+import '../core/sound_engine.dart';
 import '../data/arenas.dart';
 import '../data/characters.dart';
 import '../data/modes.dart';
 import 'character_painter.dart';
 
-/// Full match: player + bots, three game modes, supers, match results.
+/// Full match: player + bots, three game modes, supers, sounds, results.
 class MemeGame extends FlameGame {
   MemeGame({
     required this.save,
@@ -67,6 +68,8 @@ class MemeGame extends FlameGame {
 
   @override
   Future<void> onLoad() async {
+    SoundEngine.instance.playBattleMusic();
+
     walls.addAll(const [
       Rect.fromLTWH(-40, -40, worldW + 80, 40),
       Rect.fromLTWH(-40, worldH, worldW + 80, 40),
@@ -315,6 +318,16 @@ class MemeGame extends FlameGame {
 
   void onFighterDied(Fighter f, Fighter? killer) {
     world.add(BurstEffect(f.position, const Color(0xFFFF3B30), 70));
+    final near = f.isPlayer ||
+        (killer != null && killer.isPlayer) ||
+        f.position.distanceTo(player.position) < 500;
+    if (near) SoundEngine.instance.ko(volume: f.isPlayer ? 1.0 : 0.7);
+    if (killer != null &&
+        killer.isPlayer &&
+        killer.kills >= 3 &&
+        killer.kills % 3 == 0) {
+      SoundEngine.instance.airhorn();
+    }
     if (f.isPlayer) {
       playerDead.value = true;
       hapticHeavy();
@@ -337,6 +350,7 @@ class MemeGame extends FlameGame {
   void onCoinCollected(Fighter f) {
     f.carried++;
     f.totalCoins++;
+    if (f.isPlayer) SoundEngine.instance.coin();
     if (f.carried >= coinTarget) _scheduleEnd(f.isPlayer, 0.8);
   }
 
@@ -448,6 +462,11 @@ class MemeGame extends FlameGame {
       xp: xp,
       ranking: rows,
     );
+    if (victory) {
+      SoundEngine.instance.win();
+    } else {
+      SoundEngine.instance.lose();
+    }
     pauseEngine();
   }
 
@@ -635,6 +654,12 @@ abstract class Fighter extends PositionComponent
     textDirection: TextDirection.ltr,
   )..layout();
 
+  /// 1.0 for the player, quieter for nearby bots, 0 when far away.
+  double audible() {
+    if (isPlayer) return 1.0;
+    return position.distanceTo(game.player.position) < 480 ? 0.4 : 0.0;
+  }
+
   void addCharge(double v) {
     superCharge = min(1.0, superCharge + v);
   }
@@ -646,7 +671,12 @@ abstract class Fighter extends PositionComponent
     hp -= d;
     hitFlash = 1;
     if (from != null) from.addCharge(d / 4000.0);
-    if (isPlayer && d > 40) game.haptic();
+    if (isPlayer && d > 40) {
+      game.haptic();
+      SoundEngine.instance.hit();
+    } else if (from != null && from.isPlayer && d > 40) {
+      SoundEngine.instance.hit(volume: 0.6);
+    }
     if (hp <= 0) _die(from);
   }
 
@@ -679,6 +709,8 @@ abstract class Fighter extends PositionComponent
   void useSuper() {
     if (dead || superCharge < 1) return;
     superCharge = 0;
+    final v = audible();
+    if (v > 0) SoundEngine.instance.superCast(def.id, volume: v);
     switch (def.id) {
       case 'chad':
         ironTimer = 5;
@@ -704,7 +736,7 @@ abstract class Fighter extends PositionComponent
   }
 
   void _chaos(double dt) {
-    if (chaosLeft <= 0) return;
+      if (chaosLeft <= 0) return;
     chaosTick -= dt;
     if (chaosTick > 0) return;
     chaosTick = 0.15;
@@ -792,6 +824,8 @@ abstract class Fighter extends PositionComponent
         angle: a,
       ));
     }
+    final v = audible();
+    if (v > 0) SoundEngine.instance.shoot(def.id, volume: v);
     if (isPlayer) game.haptic();
   }
 
@@ -847,11 +881,19 @@ abstract class Fighter extends PositionComponent
         Paint()..color = Color(mine ? 0x70FFFFFF : 0x28FFFFFF),
       );
     }
+    final skin = isPlayer ? game.save.skinMatrix : null;
+    if (skin != null) {
+      canvas.saveLayer(
+        Rect.fromCenter(center: c, width: 160, height: 170),
+        Paint()..colorFilter = ColorFilter.matrix(skin),
+      );
+    }
     canvas.save();
     canvas.translate(c.dx, c.dy);
     paintCharacter(canvas, def, 28,
         time: t, moving: moving, flipX: facing.x < 0, attack: attackFlash);
     canvas.restore();
+    if (skin != null) canvas.restore();
     if (ghost) canvas.restore();
     if (hitFlash > 0) {
       canvas.drawCircle(c, 24,
@@ -1371,8 +1413,8 @@ class ControlZoneComponent extends PositionComponent
       default:
         col = Colors.white;
     }
-    canvas.drawCircle(c, MemeGame.controlRadius,
-        Paint()..color = col.withAlpha(70));
+    canvas.drawCircle(
+        c, MemeGame.controlRadius, Paint()..color = col.withAlpha(70));
     canvas.drawCircle(
       c,
       MemeGame.controlRadius,
@@ -1394,7 +1436,7 @@ class ArenaComponent extends PositionComponent {
           size: Vector2(kWorldW, kWorldH),
           priority: -100,
         ) {
-    final r = Random(arena.id.hashCode);
+            final r = Random(arena.id.hashCode);
     for (int i = 0; i < 70; i++) {
       _decor.add(Offset(r.nextDouble() * kWorldW, r.nextDouble() * kWorldH));
       _decorSize.add(r.nextDouble());

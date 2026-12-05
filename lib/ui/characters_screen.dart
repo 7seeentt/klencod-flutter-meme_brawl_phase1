@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../core/save_manager.dart';
+import '../core/sound_engine.dart';
 import '../data/characters.dart';
 import '../game/character_painter.dart';
 import 'widgets.dart';
@@ -28,6 +29,18 @@ class _CharactersScreenState extends State<CharactersScreen> {
               final def = charById(_viewId);
               final unlocked = save.isUnlocked(def.id);
               final isSelected = save.selectedId == def.id;
+              final skin = save.skinMatrix;
+              Widget big = AnimatedCharacter(
+                def: def,
+                size: 200,
+                locked: !unlocked,
+              );
+              if (skin != null && unlocked) {
+                big = ColorFiltered(
+                  colorFilter: ColorFilter.matrix(skin),
+                  child: big,
+                );
+              }
               return Padding(
                 padding: const EdgeInsets.all(12),
                 child: Column(
@@ -61,7 +74,10 @@ class _CharactersScreenState extends State<CharactersScreen> {
                                 final u = save.isUnlocked(c.id);
                                 final sel = c.id == _viewId;
                                 return GestureDetector(
-                                  onTap: () => setState(() => _viewId = c.id),
+                                  onTap: () {
+                                    SoundEngine.instance.click();
+                                    setState(() => _viewId = c.id);
+                                  },
                                   child: Container(
                                     margin: const EdgeInsets.only(
                                         bottom: 8, right: 8),
@@ -114,15 +130,7 @@ class _CharactersScreenState extends State<CharactersScreen> {
                                       mainAxisAlignment:
                                           MainAxisAlignment.center,
                                       children: [
-                                        Expanded(
-                                          child: FittedBox(
-                                            child: AnimatedCharacter(
-                                              def: def,
-                                              size: 200,
-                                              locked: !unlocked,
-                                            ),
-                                          ),
-                                        ),
+                                        Expanded(child: FittedBox(child: big)),
                                         OutlinedText(def.name.toUpperCase(),
                                             size: 22),
                                       ],
@@ -160,8 +168,7 @@ class _CharactersScreenState extends State<CharactersScreen> {
                                               text: def.attackDesc),
                                           _InfoLine(
                                               title: 'SUPER',
-                                              text:
-                                                 def.superDesc),
+                                              text: def.superDesc),
                                           const SizedBox(height: 10),
                                           _action(def, save, unlocked,
                                               isSelected),
@@ -197,7 +204,10 @@ class _CharactersScreenState extends State<CharactersScreen> {
         label: 'SELECT',
         height: 46,
         fontSize: 18,
-        onTap: () => save.select(def.id),
+        onTap: () {
+          SoundEngine.instance.click();
+          save.select(def.id);
+        },
       );
     }
     final canBuy = save.coins >= def.price;
@@ -212,10 +222,11 @@ class _CharactersScreenState extends State<CharactersScreen> {
         if (!mounted) return;
         if (ok) {
           await save.select(def.id);
+          SoundEngine.instance.unlock();
         } else {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
-              content: Text('Not enough coins. Win coins in the arena!'),
+              content: Text('Not enough coins. Win coins in matches!'),
               duration: Duration(seconds: 2),
             ),
           );

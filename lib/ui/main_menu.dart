@@ -3,11 +3,13 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 
 import '../core/save_manager.dart';
+import '../core/sound_engine.dart';
 import '../data/characters.dart';
 import '../game/character_painter.dart';
 import 'characters_screen.dart';
 import 'mode_select_screen.dart';
 import 'settings_screen.dart';
+import 'shop_screen.dart';
 import 'widgets.dart';
 
 class MainMenu extends StatefulWidget {
@@ -25,13 +27,25 @@ class _MainMenuState extends State<MainMenu>
   )..repeat();
 
   @override
+  void initState() {
+    super.initState();
+    SoundEngine.instance.init(SaveManager.instance).then((_) {
+      SoundEngine.instance.playMenuMusic();
+    });
+  }
+
+  @override
   void dispose() {
     _c.dispose();
     super.dispose();
   }
 
-  void _go(Widget screen) {
-    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => screen));
+  Future<void> _go(Widget screen) async {
+    SoundEngine.instance.click();
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => screen),
+    );
+    SoundEngine.instance.playMenuMusic();
   }
 
   @override
@@ -42,6 +56,7 @@ class _MainMenuState extends State<MainMenu>
         listenable: save,
         builder: (context, _) {
           final def = charById(save.selectedId);
+          final skin = save.skinMatrix;
           return Stack(
             fit: StackFit.expand,
             children: [
@@ -87,11 +102,11 @@ class _MainMenuState extends State<MainMenu>
                                     ),
                                     const SizedBox(height: 16),
                                     ChunkyButton(
-                                      label: 'PLAY · TRAINING',
+                                      label: 'PLAY',
                                       icon: Icons.play_arrow_rounded,
-                                      width: 300,
+                                      width: 340,
                                       height: 62,
-                                      fontSize: 24,
+                                      fontSize: 26,
                                       onTap: () => _go(const ModeSelectScreen()),
                                     ),
                                     const SizedBox(height: 12),
@@ -102,16 +117,24 @@ class _MainMenuState extends State<MainMenu>
                                           label: 'CHARACTERS',
                                           icon: Icons.groups_rounded,
                                           color: const Color(0xFF3A86FF),
-                                          fontSize: 16,
+                                          fontSize: 14,
                                           onTap: () =>
                                               _go(const CharactersScreen()),
                                         ),
-                                        const SizedBox(width: 12),
+                                        const SizedBox(width: 10),
+                                        ChunkyButton(
+                                          label: 'SHOP',
+                                          icon: Icons.storefront_rounded,
+                                          color: const Color(0xFFB5179E),
+                                          fontSize: 14,
+                                          onTap: () => _go(const ShopScreen()),
+                                        ),
+                                        const SizedBox(width: 10),
                                         ChunkyButton(
                                           label: 'SETTINGS',
                                           icon: Icons.settings_rounded,
                                           color: const Color(0xFFFF9F1C),
-                                          fontSize: 16,
+                                          fontSize: 14,
                                           onTap: () =>
                                               _go(const SettingsScreen()),
                                         ),
@@ -129,10 +152,18 @@ class _MainMenuState extends State<MainMenu>
                                           cons.maxWidth)
                                       .clamp(80.0, 300.0)
                                       .toDouble();
+                                  Widget preview =
+                                      AnimatedCharacter(def: def, size: s);
+                                  if (skin != null) {
+                                    preview = ColorFiltered(
+                                      colorFilter: ColorFilter.matrix(skin),
+                                      child: preview,
+                                    );
+                                  }
                                   return Column(
                                     mainAxisAlignment: MainAxisAlignment.center,
                                     children: [
-                                      AnimatedCharacter(def: def, size: s),
+                                      preview,
                                       OutlinedText(def.name.toUpperCase(),
                                           size: 24, fill: Colors.white),
                                     ],
@@ -275,8 +306,7 @@ class MenuBackdropPainter extends CustomPainter {
     final span = size.longestSide * 1.6;
     final p = Paint()..color = const Color(0x14FFFFFF);
     for (double x = -span; x < span; x += stripe * 2) {
-      canvas.drawRect(
-          Rect.fromLTWH(x + shift, -span, stripe, span * 2), p);
+      canvas.drawRect(Rect.fromLTWH(x + shift, -span, stripe, span * 2), p);
     }
     canvas.restore();
 
