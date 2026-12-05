@@ -92,7 +92,7 @@ class _MainMenuState extends State<MainMenu>
                                       width: 300,
                                       height: 62,
                                       fontSize: 24,
-                                      onTap: () => _go(const GameScreen()),
+                                      onTap: () => _go(const ArenaSelectScreen()),
                                     ),
                                     const SizedBox(height: 12),
                                     Row(
